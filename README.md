@@ -1,81 +1,154 @@
-# Pulumi GCP TypeScript Template
+# GCP Homelab Fallback Bastion
 
-A minimal Google Cloud Storage bucket example using Pulumi and TypeScript. This template helps you get started quickly with a basic Pulumi program on GCP.
+This Pulumi project manages a cheap Google Cloud VM that can be used as a fallback SSH bastion when networks block WireGuard or direct homelab access.
 
-## Overview
+The intended use is emergency or hostile-network access, not day-to-day homelab routing. WireGuard remains the primary path.
 
-This template provisions a Google Cloud Storage bucket in the `US` region and exports its URL. It demonstrates how to use the Pulumi GCP provider with TypeScript.
+## What It Creates
 
-## Providers
+- A dedicated VPC network and subnet for the bastion.
+- A regional static external IP address.
+- One `e2-micro` Debian 12 Compute Engine VM.
+- A firewall rule allowing SSH on ports `22` and `443` from configured source ranges.
+- Instance startup hardening:
+  - password auth disabled;
+  - keyboard-interactive auth disabled;
+  - root login disabled;
+  - SSH also listens on `443`;
+  - `fail2ban` installed;
+  - a restricted `tunnel` user is created for reverse tunnels.
 
-- `@pulumi/pulumi`
-- `@pulumi/gcp`
+The default DNS name is `bastion.metatao.net`. DNS is not created by this project; point it at the exported `bastionIp` after review/apply.
 
-## Resources Created
+## Security Model
 
-- **Storage Bucket** (`gcp.storage.Bucket`)
+- Access is key-only. No passwords are configured.
+- Private key material must never be committed.
+- The public key path defaults to `keys/bastion-admin.pub`; `keys/` is git-ignored.
+- `deletionProtection` is enabled on the VM to reduce accidental removal.
+- `sshSourceRanges` defaults to `0.0.0.0/0` because this bastion is specifically for blocked/unknown networks. If a stable source IP range is available, narrow it before applying.
 
-## Outputs
+## Current Stack Defaults
 
-- `bucketName` – The URL of the created Storage Bucket.
+The `dev` stack is configured for the `robot-motel` GCP project:
 
-## When to Use
+```yaml
+gcp:project: robot-motel
+robotmotel_gcp:region: europe-west1
+robotmotel_gcp:zone: europe-west1-b
+robotmotel_gcp:machineType: e2-micro
+robotmotel_gcp:adminUser: olivier
+robotmotel_gcp:bastionDnsName: bastion.metatao.net
+robotmotel_gcp:sshPort: 443
+robotmotel_gcp:reverseTunnelPort: 10022
+robotmotel_gcp:sshPublicKeyPath: keys/bastion-admin.pub
+robotmotel_gcp:sshSourceRanges:
+  - 0.0.0.0/0
+```
 
-Use this template when you:
-- Want a quick, minimal example of provisioning GCP resources with Pulumi.
-- Are exploring Pulumi and TypeScript on Google Cloud.
-- Need a starting point for building more complex GCP infrastructure in TypeScript.
+## Local Setup
 
-## Prerequisites
-
-- Node.js installed on your machine.
-- Pulumi CLI installed.
-- A Google Cloud project.
-- GCP credentials configured (for example, via `gcloud auth login` or the `GOOGLE_APPLICATION_CREDENTIALS` environment variable).
-
-## Getting Started
-
-Create a new Pulumi project from this template:
 ```bash
-pulumi new gcp-typescript
-```
-Follow the interactive prompts to set:
-- Project name and description.
-- `gcp:project` (the target Google Cloud project ID).
-
-## Project Layout
-
-```
-.
-├── Pulumi.yaml         # Pulumi project definition and template metadata
-├── index.ts            # Entry point for the Pulumi program
-├── package.json        # Node.js dependencies and metadata
-└── tsconfig.json       # TypeScript compiler configuration
+npm ci
+npm run build
 ```
 
-## Configuration
+Add the admin public key before previewing/applying access metadata:
 
-This template recognizes the following configuration values:
-
-- `gcp:project` – The Google Cloud project where resources will be deployed.
-
-Set this value in your stack with:
 ```bash
-pulumi config set gcp:project YOUR_PROJECT_ID
+mkdir -p keys
+cp ~/.ssh/id_ed25519_sk_main.pub keys/bastion-admin.pub
 ```
 
-## Next Steps
+If a different key is needed:
 
-- Customize the storage bucket (e.g., change location, storage class, access policies).
-- Add more GCP resources such as Compute Engine instances, Pub/Sub topics, or Firestore databases.
-- Explore the full Pulumi GCP provider documentation:
-  https://www.pulumi.com/docs/reference/pkg/gcp/
-- Learn more about Pulumi with TypeScript:
-  https://www.pulumi.com/docs/get-started/typescript/
+```bash
+pulumi config set robotmotel_gcp:sshPublicKeyPath keys/other-admin.pub --stack dev
+```
 
-## Getting Help
+## Preview
 
-If you run into issues or have questions, check out:
-- Pulumi Documentation: https://www.pulumi.com/docs/
-- Community Slack: https://slack.pulumi.com/
-- GitHub Issues: https://github.com/pulumi/pulumi/issues
+Always preview before applying:
+
+```bash
+pulumi stack select dev
+npm run preview
+```
+
+If GCP authentication has expired, refresh it first:
+
+```bash
+gcloud auth login olivier@robotmotel.com
+gcloud config set project robot-motel
+```
+
+Do not run `pulumi up` until the preview has been reviewed.
+
+## Apply
+
+```bash
+pulumi up --stack dev
+```
+
+After apply, get the IP:
+
+```bash
+pulumi stack output bastionIp --stack dev
+```
+
+Then point `bastion.metatao.net` at that IP.
+
+## Access Patterns
+
+Direct bastion SSH:
+
+```bash
+ssh -p 443 olivier@bastion.metatao.net
+```
+
+Reverse tunnel from monolith to the bastion:
+
+```bash
+ssh -N -R 127.0.0.1:10022:127.0.0.1:22 -p 443 tunnel@bastion.metatao.net
+```
+
+Example client SSH config for reaching monolith through the bastion tunnel:
+
+```sshconfig
+Host homelab-bastion
+  HostName bastion.metatao.net
+  Port 443
+  User olivier
+
+Host monolith-via-bastion
+  HostName 127.0.0.1
+  Port 10022
+  User olivier
+  ProxyJump homelab-bastion
+```
+
+Then connect with:
+
+```bash
+ssh monolith-via-bastion
+```
+
+## Validation
+
+Run these locally before opening or merging changes:
+
+```bash
+npm ci
+npm run build
+npm run audit:high
+npm run preview
+```
+
+`npm run audit:high` fails only for high and critical npm advisories. Moderate Pulumi transitive advisories may still be printed by npm but do not fail this gate.
+
+## Operational Notes
+
+- This project is still useful as a WireGuard fallback because SSH over TCP/443 is more likely to pass restrictive networks than WireGuard UDP.
+- It should stay small and boring: one cheap VM, static IP, no unrelated services.
+- The VM is not a replacement VPN. It is a break-glass SSH path.
+- If the bastion is actively used, add a systemd-managed reverse tunnel on monolith in the homelab Ansible repo rather than running ad-hoc SSH commands by hand.
