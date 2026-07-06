@@ -2,11 +2,16 @@
     "name": "robotmotel_gcp",
     "main": "index.ts",
     "devDependencies": {
-        "@types/node": "^18",
-        "typescript": "^5.0.0"
+        "@types/node": "^24.13.2",
+        "typescript": "^5.9.3"
     },
     "dependencies": {
-        "@pulumi/gcp": "^8.0.0",
-        "@pulumi/pulumi": "^3.113.0"
+        "@pulumi/gcp": "^9.29.0",
+        "@pulumi/pulumi": "^3.250.0"
+    },
+    "scripts": {
+        "build": "tsc -p tsconfig.json",
+        "audit:high": "npm audit --audit-level=high",
+        "preview": "pulumi preview --stack dev --diff"
     }
 }
