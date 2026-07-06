@@ -1,2 +1,12 @@
 config:
   gcp:project: robot-motel
+  robotmotel_gcp:region: europe-west1
+  robotmotel_gcp:zone: europe-west1-b
+  robotmotel_gcp:machineType: e2-micro
+  robotmotel_gcp:adminUser: olivier
+  robotmotel_gcp:bastionDnsName: bastion.metatao.net
+  robotmotel_gcp:sshPort: 443
+  robotmotel_gcp:reverseTunnelPort: 10022
+  robotmotel_gcp:sshPublicKeyPath: keys/bastion-admin.pub
+  robotmotel_gcp:sshSourceRanges:
+    - 0.0.0.0/0

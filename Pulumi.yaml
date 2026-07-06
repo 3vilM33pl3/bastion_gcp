@@ -1,5 +1,5 @@
 name: robotmotel_gcp
-description: Robot Motel infrastructure
+description: Cheap GCP fallback bastion for homelab access when WireGuard is blocked.
 runtime:
   name: nodejs
   options:
